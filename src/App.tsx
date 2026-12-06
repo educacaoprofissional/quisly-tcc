@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react'
+import { doc, onSnapshot } from 'firebase/firestore'
+import { db, auth } from './firebase'
+import { signOut } from 'firebase/auth'
+import { watchQuestions } from './cloudQuestions'
 import type { ActivityReward, AnswerRecord, Question, Screen, SimulationResult, User, SubjectKey } from './types'
 import { Sidebar, BottomNav, C } from './ui'
 import {
   createUserProfile,
+  restoreAccount,
   deleteAuthenticatedAccount,
-  getAuthenticatedUser,
   loginAccount,
   logoutAccount,
   registerAccount,
   saveAuthenticatedUser,
-} from './auth'
+} from './cloudAuth'
 import { applyActivityResult } from './progress'
 import { ReviewScreen } from './screens/Review'
 import { StudyFeedback } from './Audio'
@@ -37,13 +41,13 @@ import { AdminDashboard, AdminQuestionForm } from './screens/Admin'
 const AUTH_SCREENS: Screen[] = ['login', 'register', 'forgot', 'onboarding']
 // Admin screens (separate layout)
 const ADMIN_SCREENS: Screen[] = ['admin', 'admin-question']
-const initialSessionUser = getAuthenticatedUser()
+
 
 function App() {
   const [editingQuestion, setEditingQuestion] = useState<Question | undefined>()
-  const [screen, setScreen] = useState<Screen>(initialSessionUser ? 'home' : 'login')
+  const [screen, setScreen] = useState<Screen>('login')
   const [user, setUser] = useState<User>(
-    initialSessionUser ?? createUserProfile('Estudante', ''),
+    createUserProfile('Estudante', ''),
   )
   const [selectedSubject, setSelectedSubject] = useState<SubjectKey | undefined>(undefined)
   const [reviewAnswers, setReviewAnswers] = useState<AnswerRecord[]>([])
@@ -60,15 +64,53 @@ function App() {
     humanities: false,
   })
 
-  const nav = (s: Screen) => setScreen(s)
+  const [ready, setReady] = useState(false)
+  const [cloudError, setCloudError] = useState('')
+  const [adminUid,setAdminUid]=useState('')
+  const [rootUid,setRootUid]=useState('')
+  const [questionRevision,setQuestionRevision]=useState(0)
+  const [deleting,setDeleting]=useState(false)
+  const verified=auth.currentUser?.uid===user.id && auth.currentUser?.emailVerified===true
+  const isRoot=!!user.email && !!user.id && verified && rootUid===user.id
+  const isAdmin=!!user.email && !!user.id && verified && (adminUid===user.id || isRoot)
+  const nav = (s: Screen) => setScreen(ADMIN_SCREENS.includes(s) && !isAdmin ? 'home' : s)
+  useEffect(()=>{
+    setAdminUid('');setRootUid('')
+    if(!ready || !user.email || !user.id) return
+    const uid=user.id
+    const stopAdmin=onSnapshot(doc(db,'admins',uid),s=>setAdminUid(s.exists() && s.data().enabled===true?uid:''),()=>setAdminUid(''))
+    const stopRoot=onSnapshot(doc(db,'superadmins',uid),s=>setRootUid(s.exists() && s.data().enabled===true?uid:''),()=>setRootUid(''))
+    const stopBlock=onSnapshot(doc(db,'blockedAccounts',uid),s=>{
+      if(s.exists() && auth.currentUser?.uid===uid){
+        setUser(createUserProfile('Estudante',''));setAdminUid('');setRootUid('');setScreen('login')
+        setCloudError('Acesso suspenso. Procure a administração do Quizly.')
+        void signOut(auth).catch(()=>{})
+      }
+    },()=>{})
+    return ()=>{stopAdmin();stopRoot();stopBlock()}
+  },[ready,user.id,user.email])
+  useEffect(()=>{
+    if(!ready || !user.email || !user.id) return
+    return watchQuestions(isAdmin,()=>setQuestionRevision(n=>n+1),setCloudError)
+  },[ready,user.id,user.email,isAdmin])
+  useEffect(()=>{if(!isAdmin && ADMIN_SCREENS.includes(screen))setScreen('home')},[isAdmin,screen])
 
   useEffect(() => {
-    try {
-      saveAuthenticatedUser(user)
-    } catch {
-      // The current state remains usable when browser storage is unavailable.
-    }
-  }, [user])
+    let active = true
+    restoreAccount().then(profile => {
+      if (active && profile) { setUser(profile); setScreen('home') }
+    }).catch(e => { if (active) setCloudError(e instanceof Error?e.message:'Não foi possível carregar a conta. Recarregue a página.') })
+      .finally(() => { if (active) setReady(true) })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!ready || !user.email || deleting) return
+    const timer = setTimeout(() => {
+      saveAuthenticatedUser(user).then(() => setCloudError('')).catch(() => setCloudError('Falha ao salvar progresso. Tente sair da conta para salvar novamente.'))
+    }, 800)
+    return () => clearTimeout(timer)
+  }, [user, ready, deleting])
 
   useEffect(() => {
     document.documentElement.classList.toggle(
@@ -89,22 +131,34 @@ function App() {
     nav('onboarding')
   }
 
-  function handleLogout() {
-    logoutAccount()
-    setUser(createUserProfile('Estudante', ''))
-    nav('login')
+  async function handleLogout() {
+    try {
+      await saveAuthenticatedUser(user)
+      await logoutAccount()
+      setUser(createUserProfile('Estudante', ''))
+      setCloudError('')
+      nav('login')
+    } catch { setCloudError('Não foi possível salvar ou sair. Tente novamente.') }
   }
 
-  function handleDeleteAccount() {
-    deleteAuthenticatedAccount()
-    setUser(createUserProfile('Estudante', ''))
-    nav('register')
+  async function handleDeleteAccount(password:string) {
+    setDeleting(true)
+    try {
+      await deleteAuthenticatedAccount(password)
+      setUser(createUserProfile('Estudante',''));setAdminUid('');setCloudError('');setScreen('register')
+    } catch (e) {
+      if(!auth.currentUser) {setUser(createUserProfile('Estudante',''));setScreen('login');setCloudError(e instanceof Error?e.message:'Exclusão pendente.')} 
+      throw e
+    } finally {setDeleting(false)}
   }
+
+  if (!ready) return <div role="status">Carregando sua conta...</div>
 
   // ─── Auth / Onboarding ────────────────────────────────────────────
   if (AUTH_SCREENS.includes(screen)) {
     return (
       <div className="min-h-screen" style={{ background: C.bgDeep }}>
+        {cloudError && <p role="alert" style={{color:"#f87171"}}>{cloudError}</p>}
         {screen === 'login' && <LoginScreen onNav={nav} onLogin={handleLogin} />}
         {screen === 'register' && <RegisterScreen onNav={nav} onRegister={handleRegister} />}
         {screen === 'forgot' && <ForgotScreen onNav={nav} />}
@@ -122,10 +176,10 @@ function App() {
   }
 
   // ─── Admin layout ─────────────────────────────────────────────────
-  if (ADMIN_SCREENS.includes(screen)) {
+  if (isAdmin && ADMIN_SCREENS.includes(screen)) {
     return (
-      <div className="min-h-screen" style={{ background: '#060914' }}>
-        {screen === 'admin' && <AdminDashboard onNav={nav} onEdit={question => {setEditingQuestion(question);nav('admin-question')}} />}
+      <div className="min-h-screen" data-question-revision={questionRevision} style={{ background: '#060914' }}>
+        {screen === 'admin' && <AdminDashboard isRoot={isRoot} onNav={nav} onEdit={question => {setEditingQuestion(question);nav('admin-question')}} />}
         {screen === 'admin-question' && <AdminQuestionForm onNav={nav} question={editingQuestion} />}
       </div>
     )
@@ -135,13 +189,14 @@ function App() {
   return (
     <div className="flex min-h-screen" style={{ background: C.bgDeep }}>
       {/* Desktop sidebar */}
-      <Sidebar active={screen} onNav={nav} user={user} />
+      <Sidebar active={screen} onNav={nav} user={user} isAdmin={isAdmin} />
 
       {/* Content area */}
       <main
         className="flex-1 flex flex-col min-h-screen overflow-y-auto"
         style={{ paddingBottom: 'max(72px, calc(60px + env(safe-area-inset-bottom)))' }}
       >
+        {cloudError && <p role="alert" style={{color:"#f87171"}}>{cloudError}</p>}
         <StudyFeedback user={user}/>
         {screen === 'home' && (
           <HomeScreen
@@ -280,6 +335,7 @@ function App() {
             onUserChange={setUser}
             onLogout={handleLogout}
             onDeleteAccount={handleDeleteAccount}
+            isAdmin={isAdmin}
             onNav={nav}
           />
         )}

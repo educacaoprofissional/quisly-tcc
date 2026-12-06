@@ -70,6 +70,7 @@ export interface User {
   id?: string
   schoolYear?: string
   friends?: string[]
+  rankingOptIn?: boolean
   activityLog?: { date: string; xp: number }[]
   essayLessons?: number[]
   name: string

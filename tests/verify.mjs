@@ -40,3 +40,16 @@ assert.equal(second.reward.achievementCoins,0);assert.equal(second.user.stats.qu
 auth.saveAuthenticatedUser({...second.user,essayDrafts:{'inclusao-digital':'Texto de teste'},essayLessons:[0],friends:['amigo'],simulationHistory:[{id:'sim',type:'Rápido',correct:1,total:1,answered:1,elapsedSeconds:3,completedAt:new Date().toISOString(),answers:[{question:bank[0],selected:bank[0].correct,correct:true}]}]});
 auth.logoutAccount();const saved=await auth.loginAccount(user.email,'nova123');assert.equal(saved.essayDrafts['inclusao-digital'],'Texto de teste');assert.equal(saved.simulationHistory[0].answers[0].question.id,bank[0].id);
 console.log('PASSOU: 65 questões válidas (60 novas), 15 temas, dois idiomas, simulados de 45 itens sem repetição, filtro de Humanas, publicação/arquivamento, cadastro, login, recuperação de uso único, recompensas, sequência e persistência.');
+// Fase 2: cache de questões online e cálculo demonstrativo de classificação.
+const {setOnlineQuestionBank}=await import(new URL('questionBank.js',out));
+setOnlineQuestionBank([{id:bank[0].id,status:'archived'}]);assert.equal(getQuestionBank().length,64);
+setOnlineQuestionBank([{...bank[0],status:'published'}]);assert.equal(getQuestionBank().length,65);
+const rankingCode=ts.transpileModule(fs.readFileSync(new URL('rankingData.ts',root),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+fs.writeFileSync(new URL('rankingData.js',out),rankingCode);
+const {weekKey,rankingData,rankingAlias}=await import(new URL('rankingData.js',out));
+assert.equal(weekKey(new Date('2026-12-07T02:59:59Z')),'2026-11-30');
+assert.equal(weekKey(new Date('2026-12-07T03:00:00Z')),'2026-12-07');
+assert.deepEqual(Object.keys(rankingData({...user,xp:30,activityLog:[{date:new Date().toISOString(),xp:30}]})).sort(),['league','week','weeklyXp','xp']);
+assert.equal(rankingData({...user,xp:30,activityLog:[{date:new Date().toISOString(),xp:30}]}).weeklyXp,30);
+assert.equal(rankingAlias('abcdefghijkl'),'Jogador abcdefgh');
+console.log('PASSOU: cache online, arquivamento, semana de Brasília e campos mínimos do ranking.');

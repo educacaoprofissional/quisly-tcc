@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { resetLocalPassword } from '../auth'
+import { sendRecoveryEmail } from '../cloudAuth'
 import type { Screen } from '../types'
 import { Btn, Input, Divider, AuthPage, Logo, Alert, C } from '../ui'
 
@@ -74,7 +74,7 @@ export function LoginScreen({
 
         <Btn variant="secondary" size="md" full disabled>
           <span className="flex items-center justify-center gap-2">
-            <span className="font-bold text-base">G</span> Google indisponível nesta versão local
+            <span className="font-bold text-base">G</span> Login Google indisponível nesta versão
           </span>
         </Btn>
 
@@ -177,14 +177,11 @@ export function RegisterScreen({
 
 export function ForgotScreen({ onNav }: { onNav: (s: Screen) => void }) {
   const [email,setEmail]=useState('')
-  const [code,setCode]=useState('')
-  const [password,setPassword]=useState('')
-  const [confirm,setConfirm]=useState('')
   const [error,setError]=useState('')
   const [success,setSuccess]=useState(false)
   const [loading,setLoading]=useState(false)
-  return <AuthPage><div className="flex flex-col gap-5"><Logo size="md"/><h1 className="font-bold text-xl" style={{color:C.text}}>Recuperar acesso local</h1><Alert type="info">Use o código que você gerou nas configurações. Nenhum e-mail é enviado. Se não guardou o código, será necessário criar outra conta local.</Alert>
-    {success?<><Alert type="success">Senha atualizada. O código foi utilizado e não pode ser usado novamente.</Alert><Btn onClick={()=>onNav('login')}>Entrar</Btn></>:<form className="flex flex-col gap-4" onSubmit={async event=>{event.preventDefault();setError('');if(password!==confirm){setError('As senhas não coincidem.');return}setLoading(true);try{await resetLocalPassword(email,code,password);setSuccess(true)}catch(e){setError(e instanceof Error?e.message:'Não foi possível recuperar a conta.')}finally{setLoading(false)}}}>
-      <Input label="E-mail" type="email" value={email} onChange={setEmail} required/><Input label="Código de recuperação" value={code} onChange={setCode} required/><Input label="Nova senha" type="password" value={password} onChange={setPassword} required/><Input label="Confirmar nova senha" type="password" value={confirm} onChange={setConfirm} required/>{error&&<Alert type="error">{error}</Alert>}<Btn type="submit" disabled={loading}>{loading?'Atualizando...':'Redefinir senha'}</Btn></form>}
+  return <AuthPage><div className="flex flex-col gap-5"><Logo size="md"/><h1 className="font-bold text-xl" style={{color:C.text}}>Recuperar senha</h1>
+    {success?<Alert type="success">Se a conta existir, confira seu e-mail para redefinir a senha.</Alert>:<form className="flex flex-col gap-4" onSubmit={async event=>{event.preventDefault();setError('');setLoading(true);try{await sendRecoveryEmail(email);setSuccess(true)}catch(e){setError(e instanceof Error?e.message:'Não foi possível solicitar a recuperação.')}finally{setLoading(false)}}}>
+      <Input label="E-mail" type="email" value={email} onChange={setEmail} required/>{error&&<Alert type="error">{error}</Alert>}<Btn type="submit" disabled={loading}>{loading?'Enviando...':'Enviar link de recuperação'}</Btn></form>}
     <Btn variant="ghost" onClick={()=>onNav('login')}>Voltar ao login</Btn></div></AuthPage>
 }

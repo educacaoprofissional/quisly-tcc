@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function active() { return signedIn() && !exists(/databases/$(database)/documents/deletedAccounts/$(request.auth.uid)) && !exists(/databases/$(database)/documents/blockedAccounts/$(request.auth.uid)); }
+    function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function principal(uid) { return exists(/databases/$(database)/documents/superadmins/$(uid)); }
+    function root() { return active() && verified() && principal(request.auth.uid) && get(/databases/$(database)/documents/superadmins/$(request.auth.uid)).data.enabled == true; }
+    function admin() { return root() || (active() && verified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)) && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.enabled == true); }
+    function target(uid) { return uid != request.auth.uid && !principal(uid) && exists(/databases/$(database)/documents/accountDirectory/$(uid)); }
+    match /superadmins/{uid} {
+      allow get: if owner(uid) || root();
+      allow list, write: if false;
+    }
+    match /accountDirectory/{uid} {
+      allow get: if owner(uid) || root();
+      allow list: if root() && request.query.limit <= 50;
+      allow create, update: if owner(uid) && active() && !existsAfter(/databases/$(database)/documents/deletedAccounts/$(uid))
+        && request.resource.data.keys().hasAll(['email','verified']) && request.resource.data.keys().hasOnly(['email','verified'])
+        && request.resource.data.email == request.auth.token.email && request.resource.data.verified == request.auth.token.email_verified;
+      allow delete: if owner(uid) && existsAfter(/databases/$(database)/documents/deletedAccounts/$(uid));
+    }
+    match /blockedAccounts/{uid} {
+      allow get: if owner(uid) || root();
+      allow create, update: if root() && target(uid) && request.resource.data.keys().hasOnly(['blocked']) && request.resource.data.blocked == true
+        && !existsAfter(/databases/$(database)/documents/rankings/$(uid));
+      allow delete: if root() && uid != request.auth.uid && !principal(uid);
+      allow list: if false;
+    }
+    match /users/{uid} {
+      allow get: if owner(uid) && active();
+      allow create, update: if owner(uid) && active() && !existsAfter(/databases/$(database)/documents/deletedAccounts/$(uid)) && request.resource.data.id == uid && request.resource.data.email == request.auth.token.email;
+      allow delete: if owner(uid) && existsAfter(/databases/$(database)/documents/deletedAccounts/$(uid));
+      allow list: if false;
+    }
+    match /rankings/{uid} {
+      allow get, list: if active();
+      allow create, update: if owner(uid) && active() && !existsAfter(/databases/$(database)/documents/deletedAccounts/$(uid))
+        && getAfter(/databases/$(database)/documents/users/$(uid)).data.rankingOptIn == true
+        && request.resource.data.keys().hasAll(['xp','weeklyXp','week','league'])
+        && request.resource.data.keys().hasOnly(['xp','weeklyXp','week','league'])
+        && request.resource.data.xp is int && request.resource.data.xp >= 0 && request.resource.data.xp <= 100000000
+        && request.resource.data.weeklyXp is int && request.resource.data.weeklyXp >= 0 && request.resource.data.weeklyXp <= request.resource.data.xp
+        && request.resource.data.week is string && request.resource.data.week.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.league in ['bronze','silver','gold','diamond','master'];
+      allow delete: if owner(uid) || (root() && target(uid) && existsAfter(/databases/$(database)/documents/blockedAccounts/$(uid)));
+    }
+    match /admins/{uid} {
+      allow get: if owner(uid) || root();
+      allow delete: if (owner(uid) && existsAfter(/databases/$(database)/documents/deletedAccounts/$(uid))) || (root() && uid != request.auth.uid && !principal(uid));
+      allow create, update: if root() && target(uid) && !exists(/databases/$(database)/documents/blockedAccounts/$(uid))
+        && get(/databases/$(database)/documents/accountDirectory/$(uid)).data.verified == true
+        && request.resource.data.keys().hasOnly(['enabled']) && request.resource.data.enabled == true;
+      allow list: if false;
+    }
+    match /adminQuestions/{id} {
+      allow read: if admin();
+      allow create, update: if admin() && request.resource.data.id == id && request.resource.data.status in ['draft','review','published','archived'];
+      allow delete: if admin();
+    }
+    match /questionOverrides/{id} {
+      allow read: if active();
+      allow create, update: if admin() && request.resource.data.id == id && ((request.resource.data.status == 'published' && request.resource.data.options is list && request.resource.data.options.size() == 5) || (request.resource.data.status == 'archived' && request.resource.data.keys().hasOnly(['id','status'])));
+      allow delete: if admin();
+    }
+    match /deletedAccounts/{uid} {
+      allow get: if owner(uid);
+      allow create: if owner(uid) && !principal(uid) && !existsAfter(/databases/$(database)/documents/accountDirectory/$(uid)) && request.time.toMillis() - request.auth.token.auth_time * 1000 < 300000 && request.resource.data.keys().hasOnly(['deleted']) && request.resource.data.deleted == true && !existsAfter(/databases/$(database)/documents/users/$(uid)) && !existsAfter(/databases/$(database)/documents/rankings/$(uid)) && !existsAfter(/databases/$(database)/documents/admins/$(uid));
+      allow update: if owner(uid) && request.resource.data == resource.data;
+      allow delete, list: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

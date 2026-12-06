@@ -512,7 +512,7 @@ export function BottomNav({ active, onNav }: { active: string; onNav: (s: Screen
 }
 
 // ─── Sidebar ──────────────────────────────────────────────────────
-export function Sidebar({ active, onNav, user }: { active: string; onNav: (s: Screen) => void; user: User }) {
+export function Sidebar({ active, onNav, user, isAdmin=false }: { active: string; onNav: (s: Screen) => void; user: User; isAdmin?:boolean }) {
   const items: { id: Screen; icon: string; label: string }[] = [
     { id: 'home', icon: '🏠', label: 'Início' },
     { id: 'journey', icon: '🗺️', label: 'Jornada' },
@@ -568,7 +568,7 @@ export function Sidebar({ active, onNav, user }: { active: string; onNav: (s: Sc
           </button>
         ))}
       </nav>
-      <div className="px-2 pb-4 flex-shrink-0">
+      {isAdmin && <div className="px-2 pb-4 flex-shrink-0">
         <button
           onClick={() => onNav('admin')}
           className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold w-full transition-all hover:bg-white/5"
@@ -576,7 +576,7 @@ export function Sidebar({ active, onNav, user }: { active: string; onNav: (s: Sc
         >
           🔧 Painel Admin
         </button>
-      </div>
+      </div>}
     </aside>
   )
 }
